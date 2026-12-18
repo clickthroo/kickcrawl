@@ -15,6 +15,23 @@ RUN npm run build
 # which keeps this the only place we need to worry about browser deps at all ---
 FROM mcr.microsoft.com/playwright:v1.48.0-jammy AS runtime
 WORKDIR /app
+
+# Without a real init process, `node` runs as PID 1 - which only reaps
+# processes it directly spawned and is waiting on, not arbitrary orphaned
+# grandchildren. Confirmed in production (2026-12): sustained bursts of
+# Chromium's own "Failed to launch zygote process" errors (hundreds/hour,
+# recurring in long cycles over weeks), entirely unexplained by memory or
+# CPU (both stayed flat and low throughout, nowhere near this container's
+# real limits) - the textbook symptom of zombie subprocesses piling up
+# until something hits an OS-level process-count ceiling. Every browser
+# recycle (services/browser.ts) that fails partway through Chromium's own
+# internal zygote fork can leave exactly that kind of orphan behind for
+# PID 1 to never reap. tini is the standard, minimal fix: a real init that
+# does nothing but reap zombies and forward signals, so this never
+# accumulates in the first place.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
 ENV NODE_ENV=production
 # Every Vinted OOM crash (V8 "JavaScript heap out of memory") used to hit
 # the exact same ~474-486MB ceiling regardless of how much per-page work
