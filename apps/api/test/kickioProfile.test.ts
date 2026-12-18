@@ -20,6 +20,7 @@ import {
   repairSeasonSpacing,
   retailerHostname,
   RETAILER_CONDITION_OVERRIDES,
+  stripTitleSubtitle,
 } from '../src/services/kickioProfile.js';
 
 describe('detectShirtType', () => {
@@ -214,8 +215,19 @@ describe('guessTeamFromTitle', () => {
     expect(guessTeamFromTitle('1989-90 Wrexham Away Shirt M - Vintage Football Shirts')).toBe('Wrexham');
   });
 
-  it('cuts at whichever of a dash or pipe subtitle delimiter comes first', () => {
-    expect(guessTeamFromTitle('Wrexham Away Shirt | Site - Extra Junk')).toBe('Wrexham');
+  // Confirmed in production on casualfootballshirts.co.uk, whose own
+  // titles use " - " as an internal field separator BEFORE their real
+  // trailing site-name suffix ("Manchester United 1994/1995/1996 Third
+  // Shirt - Extra Large - Cantona 7 - Casual Football Shirts"): cutting at
+  // the FIRST delimiter (this test's own old expectation) threw away
+  // "Extra Large - Cantona 7" along with the real site suffix, silently
+  // losing every player name and shirt number this retailer's titles ever
+  // had. A trailing "<title> - <site name>" suffix is always the LAST
+  // segment of a scraped <title>, so cutting at the last delimiter (of
+  // either kind, whichever actually ends up later) is what correctly
+  // preserves a title's own earlier, unrelated punctuation.
+  it('cuts at whichever of a dash or pipe subtitle delimiter comes LAST, not first - preserves the title\'s own earlier punctuation', () => {
+    expect(guessTeamFromTitle('Wrexham Away Shirt | Site - Extra Junk')).toBe('Wrexham | Site');
   });
 
   it('strips tournament words and a trailing leftover size letter', () => {
@@ -1173,6 +1185,82 @@ describe('debugMatchKickioTeam', () => {
     expect(unresolvedTarget.aliasTarget).toBe('United States');
     expect(unresolvedTarget.aliasMatch).toBeNull();
     expect(unresolvedTarget.result).toBeNull();
+  });
+});
+
+describe('stripTitleSubtitle', () => {
+  it('cuts at a lone trailing dash/pipe site-name suffix, same as before', () => {
+    expect(stripTitleSubtitle('Beckham 7 - Some Retailer')).toBe('Beckham 7');
+    expect(stripTitleSubtitle('Beckham 7 | Some Retailer')).toBe('Beckham 7');
+  });
+
+  // Confirmed in production (scraped <title>, casualfootballshirts.co.uk):
+  // real titles on this retailer use " - " as an internal field separator
+  // (team/season/type, size, player+number) BEFORE their own trailing site-
+  // name suffix, not just as that suffix's delimiter. Cutting at the FIRST
+  // dash threw away everything from the size onward, including the player
+  // name and shirt number, on every single listing this retailer has -
+  // confirmed via buildKickioProfile below returning null/null for titles
+  // that plainly print both.
+  it('cuts at the LAST delimiter, not the first, so a title with its own internal " - " separators keeps them', () => {
+    const real =
+      'Manchester United 1994/1995/1996 Third Shirt - Extra Large - Cantona 7\n – Casual Football Shirts';
+    expect(stripTitleSubtitle(real)).toBe('Manchester United 1994/1995/1996 Third Shirt - Extra Large - Cantona 7');
+  });
+
+  it('leaves a title with no delimiter at all untouched', () => {
+    expect(stripTitleSubtitle('Beckham 7')).toBe('Beckham 7');
+  });
+});
+
+describe('buildKickioProfile - casualfootballshirts.co.uk real titles (the stripTitleSubtitle regression above)', () => {
+  it('extracts the player name and shirt number from a real multi-dash title instead of silently dropping both', () => {
+    const profile = buildKickioProfile({
+      url: 'https://casualfootballshirts.co.uk/products/manchester-united-1994-1995-1996-third-shirt-xl',
+      title: 'Manchester United 1994/1995/1996 Third Shirt - Extra Large - Cantona 7\n – Casual Football Shirts',
+    });
+    expect(profile.identity.player).toBe('Cantona');
+    expect(profile.identity.number).toBe('7');
+  });
+
+  // it.each (not a for-loop with inline expects) so a regression on one
+  // title can't mask another: a thrown assertion inside a for-loop stops
+  // the loop dead, which is exactly what hid the Bale/Ronaldinho failures
+  // below behind the Cleverley one while this was being fixed.
+  it.each<[string, string, string]>([
+    ['Manchester United 2012 Third Shirt - Cleverley 23 - Medium - Very Good', 'Cleverley', '23'],
+    ['Barcelona 2018/2019 Home Shirt - Large - BNWT - Messi 10', 'Messi', '10'],
+    ['Manchester United 2007/2008 Home Shirt - Small - Vidic 15', 'Vidic', '15'],
+    ['Tottenham 2020/2021 Home Shirt - Bale 9 - Small - Good Condition Authentic Shirt', 'Bale', '9'],
+    ['Brazil 2004 Home Shirt - XL- Ronaldinho 7 - Excellent Condition', 'Ronaldinho', '7'],
+  ])('extracts correctly from real listing: %s', (title, player, number) => {
+    const profile = buildKickioProfile({
+      url: 'https://casualfootballshirts.co.uk/products/example',
+      title: `${title}\n – Casual Football Shirts`,
+    });
+    expect(profile.identity.player).toBe(player);
+    expect(profile.identity.number).toBe(number);
+  });
+
+  // Confirms the new per-segment fallbacks (for the reordered-segment
+  // cases above, in both extractPlayerNumber/extractPlayerNameFromTitle
+  // and guessTeamFromTitle) don't start false-positiving on this
+  // retailer's many listings with no player name at all - real sampled
+  // titles, none of which carry a back-printed name.
+  it.each([
+    'Inter Milan Away Shirt 12/13 - Good Condition',
+    'Barcelona Nike Stadium Socks - Knee High - Size 8-11 UK Mens - New',
+    'Manchester United 1991 Away Shirt - European Cup Winners Cup - Size 38/40',
+    'Manchester United 1995-1996 Away Shorts- 30 Inch Waist - 9/10 Condition',
+    'Manchester United 1999 European Home Shirt - Medium - 9/10 - Authentic 1 Star Shirt',
+    'Juventus 2001-2002 home - Extra Large 8/10 Condition - Vintage Juventus Shirt',
+  ])('does not invent a player/number for a real listing that genuinely has none: %s', (title) => {
+    const profile = buildKickioProfile({
+      url: 'https://casualfootballshirts.co.uk/products/example',
+      title: `${title}\n – Casual Football Shirts`,
+    });
+    expect(profile.identity.player).toBeNull();
+    expect(profile.identity.number).toBeNull();
   });
 });
 
