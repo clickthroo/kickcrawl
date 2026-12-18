@@ -72,3 +72,12 @@ export const scrapeResultsPruneQueue = new Queue('scrape_results_prune', { conne
 // Backfills migration 030's new `category` column for every already-
 // fetched row that predates it.
 export const categoryBackfillQueue = new Queue('category_backfill', { connection: redisConnection });
+
+// A single one-off, admin-triggered job (workers/saleKickioBackfillWorker.ts) -
+// never scheduled/repeatable, same shape as playerNameBackfillQueue above.
+// Corrects already-synced `sales.profile` snapshots caught by the
+// stripTitleSubtitle/guessTeamFromTitle mid-title player-tag bug (see
+// lib/backfillSaleKickioData.ts's own doc comment) and re-pushes the fix to
+// Kickio - unlike playerNameBackfillQueue, this one also makes outbound
+// Kickio API calls per affected row, not just a DB write.
+export const saleKickioBackfillQueue = new Queue('sale_kickio_backfill', { connection: redisConnection });

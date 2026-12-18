@@ -11,7 +11,8 @@ export type JobType =
   | 'kickio_listing_sync'
   | 'player_name_backfill'
   | 'scrape_results_prune'
-  | 'category_backfill';
+  | 'category_backfill'
+  | 'sale_kickio_backfill';
 export type JobStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
 export async function createJob(

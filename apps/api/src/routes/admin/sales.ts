@@ -4,6 +4,7 @@ import { requireAdminSession } from '../../middleware/adminAuth.js';
 import { MAX_SYNC_ATTEMPTS, syncAndPersistOutcome, type SaleForSync } from '../../lib/kickioSync.js';
 import { getKickioTeams, getKickioTeamsForMatching, KickioTeamsNotConfiguredError } from '../../lib/kickioTeams.js';
 import { enqueueKickioSyncRecoverySweep } from '../../workers/kickioSyncWorker.js';
+import { enqueueSaleKickioBackfill } from '../../workers/saleKickioBackfillWorker.js';
 import { scrapePage } from '../../lib/scrapeCore.js';
 import { buildKickioProfile, debugMatchKickioTeam } from '../../services/kickioProfile.js';
 import { getCurrencyRates } from '../../lib/currencyRates.js';
@@ -326,6 +327,20 @@ export async function adminSalesRoutes(app: FastifyInstance): Promise<void> {
   // for - progress shows up on the Jobs page like any other job.
   app.post('/api/admin/sales/retry-all-kickio-sync', async (_req, reply) => {
     await enqueueKickioSyncRecoverySweep();
+    return reply.send({ success: true });
+  });
+
+  // One-off sweep for the mid-title player-tag bug (services/
+  // kickioProfile.ts, since fixed) on casualfootballshirts.co.uk and
+  // thesoccerarchive.com - see lib/backfillSaleKickioData.ts's own doc
+  // comment for why an already-synced sale needs this dedicated fix rather
+  // than Force resync (which re-fetches the LIVE page - gone for a lot of
+  // these, since the item has already sold) or the player-name backfill
+  // above (urls only, never sales). Runs as a background job, same
+  // "button enqueues, a Worker does the work, progress on the Jobs page"
+  // shape as every other sweep on this page.
+  app.post('/api/admin/sales/backfill-kickio-data', async (_req, reply) => {
+    await enqueueSaleKickioBackfill();
     return reply.send({ success: true });
   });
 

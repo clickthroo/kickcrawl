@@ -90,6 +90,8 @@ export default function Sales() {
   const [debuggingId, setDebuggingId] = useState<string | null>(null);
   const [debugResults, setDebugResults] = useState<Record<string, unknown>>({});
   const [retryAllMessage, setRetryAllMessage] = useState<string | null>(null);
+  const [backfillingKickioData, setBackfillingKickioData] = useState(false);
+  const [backfillKickioMessage, setBackfillKickioMessage] = useState<string | null>(null);
   const pageSize = 25;
 
   useEffect(() => {
@@ -253,6 +255,25 @@ export default function Sales() {
     }
   }
 
+  async function backfillKickioData() {
+    setBackfillingKickioData(true);
+    setBackfillKickioMessage(null);
+    try {
+      // Fixes already-synced sales on casualfootballshirts.co.uk and
+      // thesoccerarchive.com whose player/number came back null due to a
+      // real mapping bug (since fixed) - rebuilds from each sale's own
+      // stored title (works even once the listing's been sold and removed)
+      // and re-pushes the correction to Kickio. Runs as a background job;
+      // this page's rows won't reflect it until reloaded once it's done.
+      await api.post('/admin/sales/backfill-kickio-data');
+      setBackfillKickioMessage('Queued - check the Jobs page for progress, then refresh this page once it completes.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to queue the Kickio data backfill');
+    } finally {
+      setBackfillingKickioData(false);
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
@@ -361,6 +382,28 @@ export default function Sales() {
       {retryAllMessage && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
           {retryAllMessage}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+        <span>
+          One-off fix for a mapping bug (since fixed) on casualfootballshirts.co.uk and thesoccerarchive.com:
+          already-synced sales whose player/number came back null get rebuilt from their own stored title and
+          re-pushed to Kickio - works even for a sale whose listing has since been removed.
+        </span>
+        <Button
+          variant="secondary"
+          className="!min-h-0 shrink-0 !py-1.5 text-xs"
+          disabled={backfillingKickioData}
+          onClick={backfillKickioData}
+        >
+          {backfillingKickioData ? 'Queuing…' : 'Fix corrupted Kickio sales data'}
+        </Button>
+      </div>
+
+      {backfillKickioMessage && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          {backfillKickioMessage}
         </div>
       )}
 
