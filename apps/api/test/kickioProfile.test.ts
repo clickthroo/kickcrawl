@@ -1264,6 +1264,53 @@ describe('buildKickioProfile - casualfootballshirts.co.uk real titles (the strip
   });
 });
 
+describe('buildKickioProfile - thesoccerarchive.com real titles (same mid-title player-tag bug, confirmed independently)', () => {
+  // thesoccerarchive.com writes a specific unit's size as its OWN trailing
+  // "- <Size>" segment whenever the title also carries the real "| The
+  // Soccer Archive" site-name suffix - confirmed on these real listings -
+  // which pushed the player+number tag out of the title's literal end the
+  // same way casualfootballshirts.co.uk's size/condition segments do above.
+  it.each<[string, string, string]>([
+    ['TOTTENHAM 2013-14 HOME SHIRT - KANE 37 - S', 'Kane', '37'],
+    ['ARSENAL 2000-02 HOME SHIRT - HENRY 14 - L', 'Henry', '14'],
+    ['ENGLAND 2007-09 HOME SHIRT - LAMPARD 8 - M', 'Lampard', '8'],
+    ['CHELSEA 2011-12 THIRD SHIRT - DROGBA 11 - 2XL', 'Drogba', '11'],
+    ['BRAZIL 2008-10 KIDS HOME SHIRT - KAKA 8 - XL', 'Kaka', '8'],
+    ['ENGLAND 2006-08 AWAY SHIRT - ROONEY 9 - M', 'Rooney', '9'],
+  ])('extracts correctly from real listing: %s', (title, player, number) => {
+    const profile = buildKickioProfile({
+      url: 'https://thesoccerarchive.com/products/example',
+      title: `${title} | THE SOCCER ARCHIVE`,
+    });
+    expect(profile.identity.player).toBe(player);
+    expect(profile.identity.number).toBe(number);
+    // The real bug this regression-tests wasn't just a missing player/
+    // number - the same stray text corrupted the team guess badly enough
+    // to break Kickio team matching entirely (deriveIdentity in
+    // lib/kickioSync.ts holds the WHOLE product+sale push, not just
+    // these two fields, whenever identity.team_kickio_match is null), so
+    // this also confirms the team guess itself ends clean with no
+    // leftover punctuation from the removed segment.
+    expect(profile.identity.team).not.toMatch(/[-–—]\s*$/);
+  });
+
+  // Confirms the title shapes that DON'T carry the real site-name suffix -
+  // the size itself sits where the suffix usually would ("| Medium",
+  // "| XL", "| Womens L") - still extract correctly via the ordinary
+  // end-anchored path, unaffected by the new mid-title fallback above.
+  it.each<[string, string, string]>([
+    ['NEWCASTLE UNITED 2004-05 AWAY SHIRT - SHEARER 9 | MEDIUM', 'Shearer', '9'],
+    ['BARCELONA 2012-13 WOMENS AWAY SHIRT - MESSI 10 | WOMENS L', 'Messi', '10'],
+    ['REAL MADRID 2004-05 KIDS HOME SHIRT - ZIDANE 5 | XL', 'Zidane', '5'],
+    ['MANCHESTER UNITED 1992-94 THIRD SHIRT - CANTONA 7 | THE SOCCER ARCHIVE', 'Cantona', '7'],
+    ['LIVERPOOL 2000-02 HOME SHIRT - GERRARD 17 | THE SOCCER ARCHIVE', 'Gerrard', '17'],
+  ])('extracts correctly from real listing: %s', (title, player, number) => {
+    const profile = buildKickioProfile({ url: 'https://thesoccerarchive.com/products/example', title });
+    expect(profile.identity.player).toBe(player);
+    expect(profile.identity.number).toBe(number);
+  });
+});
+
 describe('extractPlayerNumber', () => {
   it('reads a "#10"-style number', () => {
     expect(extractPlayerNumber('Man Utd Away Shirt Rooney #10')).toBe('10');

@@ -722,23 +722,24 @@ export function guessTeamFromTitle(title: string, hostname?: string | null): str
   if (trailingNumberNameIsPlayerTag) {
     c = c.replace(/\s+\d{1,2}\s+\p{Lu}[\p{L}'’.-]*$/u, '').trim();
   }
-  // casualfootballshirts.co.uk also writes the bare player+number tag in
-  // the MIDDLE of the title, with size/condition noise on either side of
-  // it - confirmed on a real listing ("Manchester United 2012 Third
-  // Shirt - Cleverley 23 - Medium - Very Good"). The two checks just
-  // above only catch it at the very end of the (whole, unsegmented)
-  // title, so they miss this entirely. Splitting on the same dash
-  // delimiter as extractPlayerNumber/extractPlayerNameFromTitle's own
-  // casualfootballshirts.co.uk fallback (see their shared comment) and
-  // dropping whichever segment is just "<Name> <Number>" finds it
-  // wherever it landed, while staying just as conservative - each
-  // segment is itself bounded by real delimiters. Left in, this stray
-  // name survives whole inside the team guess ("Manchester United -
-  // Cleverley 23 -"), and normalizePlayerName's own team-token stripping
-  // then matches that same name against the real player field below and
-  // wipes it out there too - not just a wrong team, a wrong (null)
-  // player on top of it.
-  if (hostname === 'casualfootballshirts.co.uk' && kitWordMatch) {
+  // casualfootballshirts.co.uk and thesoccerarchive.com also write the
+  // bare player+number tag in the MIDDLE of the title, with size/
+  // condition noise on either side of it - confirmed on real listings
+  // from both ("Manchester United 2012 Third Shirt - Cleverley 23 -
+  // Medium - Very Good", "Tottenham 2013-14 Home Shirt - Kane 37 - S |
+  // The Soccer Archive"). The two checks just above only catch it at the
+  // very end of the (whole, unsegmented) title, so they miss this
+  // entirely. Splitting on the same dash delimiter as extractPlayerNumber/
+  // extractPlayerNameFromTitle's own MID_TITLE_PLAYER_TAG_HOSTS fallback
+  // (see its own comment) and dropping whichever segment is just "<Name>
+  // <Number>" finds it wherever it landed, while staying just as
+  // conservative - each segment is itself bounded by real delimiters.
+  // Left in, this stray name survives whole inside the team guess
+  // ("Manchester United - Cleverley 23 -"), and normalizePlayerName's own
+  // team-token stripping then matches that same name against the real
+  // player field below and wipes it out there too - not just a wrong
+  // team, a wrong (null) player on top of it.
+  if (MID_TITLE_PLAYER_TAG_HOSTS.has(hostname ?? '') && kitWordMatch) {
     const segments = splitOnSubtitleDelimiters(c);
     const withoutNameNumberSegment = segments.filter(
       (segment) => !/\p{Lu}[\p{L}'’.-]*\s+\d{1,2}$/u.test(segment.trim()),
@@ -1071,6 +1072,22 @@ export function guessTeamFromTitle(title: string, hostname?: string | null): str
   // retailer's own size marker alongside the standard XS-XXXL range -
   // confirmed on a real listing surviving as "Aberdeen Y".
   c = c.replace(/\s+(XXS|XS|S|M|L|XL|XXL|XXXL|Y)$/i, '').trim();
+  // The one-time dash cleanup much earlier in this chain only sees
+  // whatever's left at ITS point in the pipeline - every strip after it
+  // (the SKU-code strips, the all-caps-token strip, and the bare
+  // single-letter size strip just above) can still empty out the token
+  // on the far side of a dash that was fine at the time, stranding the
+  // dash itself with nothing left to separate. Confirmed on a real
+  // thesoccerarchive.com listing ("Tottenham 2013-14 Home Shirt - Kane 37
+  // - S | The Soccer Archive"): MID_TITLE_PLAYER_TAG_HOSTS's own segment
+  // removal above correctly drops the "Kane 37" segment, leaving "...
+  // Home Shirt - S" - fine until "Home"/"Shirt" strip away earlier and
+  // the bare-size strip just above empties "S" too, leaving a dangling
+  // "Tottenham -" that the earlier cleanup never gets a second look at.
+  // Re-running the exact same trim here, now that every later strip has
+  // already run, catches it - this isn't specific to the new segment
+  // removal above, just the first case that happened to expose it.
+  c = c.replace(/\s*[-–—]\s*$/g, '').replace(/^\s*[-–—]\s*/g, '').trim();
   // Guard against leftover junk (a bare size code, or anything too short to
   // plausibly be a team name) rather than surfacing it as a false "team".
   if (!c || c.length <= 2 || /^(XXS|XS|S|M|L|XL|XXL|XXXL|Y)$/i.test(c)) return '';
@@ -1372,19 +1389,27 @@ const TRAILING_NUMBER_NAME = new RegExp(`#?(\\d{1,2})\\s+(${NAME_WORD})$`, 'u');
 // the middle of the title rather than at its very end ("Manchester United
 // 2012 Third Shirt - Cleverley 23 - Medium - Very Good", "Brazil 2004 Home
 // Shirt - XL- Ronaldinho 7 - Excellent Condition"), with size/condition
-// noise words on either side of it. TRAILING_NAME_NUMBER alone only ever
-// looks at the very end of the (subtitle-stripped) title, so it misses
-// these entirely. Splitting on the same dash delimiter stripTitleSubtitle
-// uses and re-trying TRAILING_NAME_NUMBER against each segment on its own
-// finds the name+number wherever it landed, while staying just as
-// conservative within each segment - a segment is itself bounded by real
-// delimiters, so this can't absorb unrelated words the way scanning the
-// un-split title would. Kept behind this retailer's own hostname check
-// rather than tried everywhere, for the same reason TRAILING_NUMBER_NAME
-// above is: without this site's own evidence that this reordering is real
-// (not a one-off typo), it would be an uncontrolled risk on every other
-// site that already relies on TRAILING_NAME_NUMBER matching only the
-// title's actual end.
+// noise words on either side of it. thesoccerarchive.com does the same
+// thing for the same reason - a specific unit's size, when its title
+// also carries the real "| The Soccer Archive" site-name suffix, gets its
+// OWN trailing "- <Size>" segment rather than replacing that suffix the
+// way it does on the rest of this site's listings ("Tottenham 2013-14
+// Home Shirt - Kane 37 - S | The Soccer Archive", "Chelsea 2011-12 Third
+// Shirt - Drogba 11 - 2XL | The Soccer Archive") - confirmed on real
+// listings, not just the one retailer. TRAILING_NAME_NUMBER alone only
+// ever looks at the very end of the (subtitle-stripped) title, so it
+// misses these entirely. Splitting on the same dash delimiter
+// stripTitleSubtitle uses and re-trying TRAILING_NAME_NUMBER against each
+// segment on its own finds the name+number wherever it landed, while
+// staying just as conservative within each segment - a segment is itself
+// bounded by real delimiters, so this can't absorb unrelated words the
+// way scanning the un-split title would. Kept behind these two retailers'
+// own hostname check rather than tried everywhere, for the same reason
+// TRAILING_NUMBER_NAME above is: without a site's own evidence that this
+// reordering is real (not a one-off typo), it would be an uncontrolled
+// risk on every other site that already relies on TRAILING_NAME_NUMBER
+// matching only the title's actual end.
+const MID_TITLE_PLAYER_TAG_HOSTS = new Set(['casualfootballshirts.co.uk', 'thesoccerarchive.com']);
 function splitOnSubtitleDelimiters(text: string): string[] {
   const delimiter = /\s[-–—]\s/g;
   const segments: string[] = [];
@@ -1501,7 +1526,7 @@ export function extractPlayerNumber(text: string, hostname?: string | null): str
     const reversed = stripped.match(TRAILING_NUMBER_NAME);
     if (reversed && cleanPlayerNameCandidate(reversed[2])) return reversed[1];
   }
-  if (hostname === 'casualfootballshirts.co.uk') {
+  if (MID_TITLE_PLAYER_TAG_HOSTS.has(hostname ?? '')) {
     for (const segment of splitOnSubtitleDelimiters(stripped)) {
       const segTail = segment.match(TRAILING_NAME_NUMBER);
       if (segTail && cleanPlayerNameCandidate(segTail[1])) return segTail[2];
@@ -1552,7 +1577,7 @@ export function extractPlayerNameFromTitle(text: string, hostname?: string | nul
       if (cleaned) return cleaned;
     }
   }
-  if (hostname === 'casualfootballshirts.co.uk') {
+  if (MID_TITLE_PLAYER_TAG_HOSTS.has(hostname ?? '')) {
     for (const segment of splitOnSubtitleDelimiters(stripped)) {
       const segTail = segment.match(TRAILING_NAME_NUMBER);
       if (segTail) {
